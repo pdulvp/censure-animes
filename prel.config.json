@@ -1,5 +1,8 @@
 {
-  "buildCommand": "",
-  "releaseBuildCommand": "",
-  "artifacts": [""]
+  "buildCommand": "packaging/build-deb.sh ${version}",
+  "releaseBuildCommand": "packaging/build-deb.sh ${version}",
+  "artifacts": ["build/*${version}_*.deb"],
+  "commands": [
+    { "name": "deb", "launch": "packaging/build-deb.sh ${version}" }
+  ]
 }

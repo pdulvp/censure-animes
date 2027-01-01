@@ -32,6 +32,28 @@ track in the playlist.
   `unverified` instead of confirming them
 - videos with **2 audio streams** (French dub + Japanese original, any order)
 
+## Debian package
+
+Build the versioned package with:
+
+```bash
+prel build
+# or: prel run deb
+# release build: prel build --release
+```
+
+This creates `build/series-censure_<version>_amd64.deb`. The package installs
+everything under `/opt/series-censure/`; it does not install Python libraries
+or model files elsewhere on the system.
+
+```bash
+sudo apt install ./build/series-censure_0.7.0_amd64.deb
+/opt/series-censure/detect_cuts.py "/path/to/video.mkv"
+```
+
+Python 3.13 and `ffmpeg`/`ffprobe` remain system requirements because the
+bundled native Python modules target CPython 3.13 on x86-64 Linux.
+
 ## Usage
 
 ```bash
