@@ -32,7 +32,8 @@ Options:
   --no-whisper        skip whisper language/speech confirmation even if available
   --models-dir DIR    model cache dir for faster-whisper
   --coarse-th 0.20    coarse-scan correlation threshold (8 s probe)
-  --fine-th   0.15    fine boundary threshold (4 s probe)
+  --fine-th   0.15    fine boundary threshold (4 s probe, q fallback path)
+  --ncc-th  0.55      NCC threshold of the fine/refine/micro stages
   --skip-review       also skip "needs-review" regions from "kept" (default:
                       they stay in "kept", i.e. are not cut; they are often
                       shared music, so cutting them would skip music too)
@@ -101,6 +102,17 @@ PROBE_MICRO = 1       # micro-refinement probe length (s)
 STEP_MICRO = 0.10     # micro-refinement step (s)
 MICRO_WIN = 0.30      # micro window around each refined edge, +/- s
 MIN_REGION_S = 3      # discard regions shorter than this
+THR_NCC = 0.55        # NCC threshold of the fine/refine/micro stages: proper
+                      # normalized cross-correlation (per-lag normalized), 1 s
+                      # probe. Loudness-independent: ~0.9+ for the same
+                      # recording, <= ~0.5 for different content. Unlike q, it
+                      # does not collapse on quiet splice tails next to loud
+                      # passages, and peak picking cannot lock onto a loud
+                      # wrong alignment.
+NCC_RMS_MIN = 0.02    # NCC stages skip probes below this RMS: NCC normalizes
+                      # away loudness, so near-silent probes (noise/dither)
+                      # produce spurious high scores. Real quiet splice tails
+                      # sit around RMS 0.03 and stay above this floor.
 
 
 # --------------------------------------------------------------------------
@@ -147,6 +159,33 @@ def xcorr_q(x, v):
     S = np.concatenate([c[n - L:][::-1], c[:len(x)]])
     j = int(np.argmax(S))
     return j - L, float(S[j] / (np.linalg.norm(v) * np.linalg.norm(x) + 1e-12))
+
+
+def xcorr_ncc(x, v):
+    """Proper normalized cross-correlation (NCC) over all full-overlap lags.
+
+    Contrary to xcorr_q, each candidate alignment is normalized by the energy
+    of the reference segment AT THAT LAG, not by the energy of the whole
+    window: NCC(lag) = dot(v, x[lag:lag+len(v)]) / (||v|| * ||segment||).
+    The score is therefore the true correlation coefficient, independent of
+    loudness: ~0.9+ when both tracks carry the same recording (even quiet
+    tails next to loud passages), <= ~0.5 for different content. Peak picking
+    is done on NCC itself, so a loud but unrelated segment cannot win over a
+    quiet true match. Returns (k, ncc): k = position in x where v starts.
+    """
+    if len(x) < len(v):
+        return 0, 0.0
+    n = 1
+    while n < len(x) + len(v) - 1:
+        n <<= 1
+    c = np.fft.irfft(np.fft.rfft(x, n) * np.conj(np.fft.rfft(v, n)), n)
+    m = len(x) - len(v) + 1
+    dot = c[:m]                       # dot at lag k = c[k], no wraparound
+    e = np.concatenate([[0.0], np.cumsum(x.astype(np.float64) ** 2)])
+    seg_e = e[len(v):len(v) + m] - e[:m]
+    ncc = dot / (np.linalg.norm(v) * np.sqrt(seg_e) + 1e-12)
+    j = int(np.argmax(ncc))
+    return j, float(ncc[j])
 
 
 def fmt(t):
@@ -200,8 +239,9 @@ def merge_regions(regs, gap=6):
     only regions of at least MIN_REGION_S. Input need not be sorted."""
     if not regs:
         return []
+    regs = sorted(regs)
     out = [list(regs[0])]
-    for s, e in sorted(regs[1:]):
+    for s, e in regs[1:]:
         if s <= out[-1][1] + gap:
             out[-1][1] = max(out[-1][1], e)
         else:
@@ -229,6 +269,44 @@ def fine_scan(A, B, lo, hi, thr, probe=PROBE_FINE):
     if edge_lo is None:
         return None
     return edge_lo, edge_hi
+
+
+def fine_scan_ncc(A, B, lo, hi, thr, probe=PROBE_REFINE, gap=2, pad=3):
+    """NCC fine scan: PROBE_REFINE s probe at 1 s steps over the coarse
+    region (+/-15 s margin), scored with xcorr_ncc (loudness-independent, so
+    quiet splice tails are seen). Hits are chained (gap <= `gap` s) and the
+    chains touching the coarse region [lo, hi] (within `pad` s) define the
+    result: (first chain start, last chain end + probe). Chaining matters:
+    taking the first/last hit over the whole window would let a sensitive
+    NCC probe grab a NEIGHBOURING region inside the +/-15 s margin.
+    Returns None when no chain touches the coarse region (caller falls back
+    to the q-based fine scan)."""
+    orig_lo, orig_hi = int(lo), int(hi)
+    lo = max(0, orig_lo - 15)
+    hi = min(min(len(A), len(B)) // SR, orig_hi + 15)
+    hits = []
+    for t in range(lo, hi - probe):
+        a = A[int(t * SR):int(t * SR) + probe * SR]
+        if np.sqrt(np.mean(a ** 2)) < NCC_RMS_MIN:
+            continue
+        lo2 = max(0, int((t - CTX) * SR))
+        hi2 = min(len(B), int((t + CTX) * SR))
+        _, ncc = xcorr_ncc(B[lo2:hi2], a)
+        if ncc > thr:
+            hits.append(t)
+    if not hits:
+        return None
+    clusters = []
+    for t in hits:
+        if clusters and t <= clusters[-1][1] + gap:
+            clusters[-1][1] = t
+        else:
+            clusters.append([t, t])
+    selected = [(a, b) for a, b in clusters
+                if a <= orig_hi + pad and b + probe >= orig_lo - pad]
+    if not selected:
+        return None
+    return min(a for a, _ in selected), max(b for _, b in selected) + probe
 
 
 def refine_boundaries(A, B, s, e, fine_th):
@@ -336,6 +414,96 @@ def micro_refine(A, B, s, e, fine_th):
 
     s_ = _edge(s, "start")
     e_ = _edge(e - PROBE_REFINE, "end")      # stage-3 end edge is a probe end
+    if not s_ < e_:
+        return s, e
+    return s_, e_
+
+
+def refine_boundaries_ncc(A, B, s, e, thr):
+    """NCC version of refine_boundaries: same 0.25 s grid search over
+    +/- REFINE_WIN around each edge, but scored with xcorr_ncc at threshold
+    `thr` (NCC is probe-length independent, so no sqrt rescaling)."""
+    dur = min(len(A), len(B)) / SR
+
+    def _edge(t0, t1, side):
+        t0 = max(0.0, t0)
+        t1 = min(dur - PROBE_REFINE, t1)
+        if t1 < t0:
+            return None
+        n = int(round((t1 - t0) / STEP_REFINE))
+        ks = range(n, -1, -1) if side == "end" else range(n + 1)
+        for k in ks:
+            t = t0 + k * STEP_REFINE
+            i = int(round(t * SR))
+            a = A[i:i + PROBE_REFINE * SR]
+            if len(a) < PROBE_REFINE * SR:
+                continue
+            if np.sqrt(np.mean(a ** 2)) < NCC_RMS_MIN:
+                continue
+            lo = max(0, int((t - CTX) * SR))
+            hi = min(len(B), int((t + CTX) * SR))
+            _, ncc = xcorr_ncc(B[lo:hi], a)
+            if ncc > thr:
+                return t if side == "start" else t + PROBE_REFINE
+        return None
+
+    ns = _edge(s - REFINE_WIN, s + REFINE_WIN, "start")
+    ne = _edge(e - REFINE_WIN, e + REFINE_WIN, "end")
+    return (ns if ns is not None else s, ne if ne is not None else e)
+
+
+def micro_refine_ncc(A, B, s, e, thr):
+    """NCC version of micro_refine: same 0.10 s grid ramp sampling and
+    least-squares floor extrapolation, scored with xcorr_ncc."""
+    dur = min(len(A), len(B)) / SR
+    half = int(round(MICRO_WIN / STEP_MICRO))
+
+    def _q(t):
+        i = int(round(t * SR))
+        a = A[i:i + PROBE_MICRO * SR]
+        if len(a) < PROBE_MICRO * SR:
+            return None
+        if np.sqrt(np.mean(a ** 2)) < NCC_RMS_MIN:
+            return None
+        lo = max(0, int((t - CTX) * SR))
+        hi = min(len(B), int((t + CTX) * SR))
+        _, ncc = xcorr_ncc(B[lo:hi], a)
+        return ncc
+
+    def _edge(t_edge, side):
+        ts = [min(max(t_edge + (k - half) * STEP_MICRO, 0.0),
+                  dur - PROBE_MICRO)
+              for k in range(2 * half + 1)]
+        qs = [_q(t) for t in ts]
+        idx = list(range(2 * half + 1))
+        if side == "end":
+            idx = idx[::-1]
+        above = next((k for k in idx
+                      if qs[k] is not None and qs[k] > thr), None)
+        below = None
+        for k in idx:
+            if k == above:
+                break
+            if qs[k] is not None:
+                below = k
+        if above is None or below is None:
+            return t_edge
+        dt = ts[above] - ts[below]
+        t_cross = ts[below] + dt * (thr - qs[below]) / (qs[above] - qs[below])
+        t_est = None
+        pts = [(ts[k], qs[k]) for k in range(2 * half + 1) if qs[k] is not None]
+        if len(pts) >= 4:
+            tt = np.array([p[0] for p in pts])
+            qq = np.array([p[1] for p in pts])
+            m, c = np.polyfit(tt, qq, 1)
+            if abs(m) > 1e-4:
+                t_base = (min(qq) - c) / m
+                if abs(t_base - t_edge) <= 1.25:
+                    t_est = t_base + (PROBE_MICRO if side == "start" else 0.0)
+        return round(t_est if t_est is not None else t_cross, 3)
+
+    s_ = _edge(s, "start")
+    e_ = _edge(e - PROBE_REFINE, "end")
     if not s_ < e_:
         return s, e
     return s_, e_
@@ -523,18 +691,28 @@ def process_video(video, args, model):
         for i, (s, e) in enumerate(coarse_regions):
             print(f"fine scan region {i + 1}/{len(coarse_regions)} "
                   f"{fmt(s)}-{fmt(e)} ...", flush=True)
-            res = fine_scan(A, B, s, e, args.fine_th)
-            if res is None:
-                # fragmentary splice (same scene, different edit): the 4 s
-                # probe never aligns; retry with the 1 s probe
-                res = fine_scan(A, B, s, e, THR_COARSE3, probe=PROBE_COARSE3)
+            # fine scan: proper NCC first (sees quiet splice tails that q
+            # misses); fall back to the q-based scan when NCC finds nothing
+            # (e.g. splices from a different recording)
+            res = fine_scan_ncc(A, B, s, e, args.ncc_th)
+            ncc_path = res is not None
+            if not ncc_path:
+                res = fine_scan(A, B, s, e, args.fine_th)
+                if res is None:
+                    # fragmentary splice (same scene, different edit): the 4 s
+                    # probe never aligns; retry with the 1 s probe
+                    res = fine_scan(A, B, s, e, THR_COARSE3, probe=PROBE_COARSE3)
             if res is None:
                 print("  -> no fine match, discarded", flush=True)
                 continue
             fs, fe = res
             r0, r1 = fs, fe
-            fs, fe = refine_boundaries(A, B, fs, fe, args.fine_th)
-            fs, fe = micro_refine(A, B, fs, fe, args.fine_th)
+            if ncc_path:
+                fs, fe = refine_boundaries_ncc(A, B, fs, fe, args.ncc_th)
+                fs, fe = micro_refine_ncc(A, B, fs, fe, args.ncc_th)
+            else:
+                fs, fe = refine_boundaries(A, B, fs, fe, args.fine_th)
+                fs, fe = micro_refine(A, B, fs, fe, args.fine_th)
             if (fs, fe) != (r0, r1):
                 print(f"  refined edges: {fmt(r0)}-{fmt(r1)} -> "
                       f"{fmt(fs)}-{fmt(fe)}", flush=True)
@@ -626,10 +804,10 @@ def process_video(video, args, model):
                        f"{PROBE_COARSE}s q>{args.coarse_th}, coarse probe "
                        f"{PROBE_COARSE2}s q>{THR_COARSE2}, coarse probe "
                        f"{PROBE_COARSE3}s q>{THR_COARSE3} "
-                       f"(short/fragmentary splices), fine probe "
-                       f"{PROBE_FINE}s q>{args.fine_th}, refine "
-                       f"probe {PROBE_REFINE}s step {STEP_REFINE}s, micro "
-                       f"probe {PROBE_MICRO}s step {STEP_MICRO}s "
+                       f"(short/fragmentary splices), fine/refine/micro: "
+                       f"{PROBE_REFINE}s probe NCC>{args.ncc_th} "
+                       f"(q fallback: fine probe {PROBE_FINE}s q>{args.fine_th}), "
+                       f"refine step {STEP_REFINE}s, micro step {STEP_MICRO}s "
                        f"(ramp extrapolation), margin {args.margin}s"),
             "skip_review": bool(args.skip_review),
             "censored": censored_out,
@@ -668,6 +846,9 @@ def main():
     ap.add_argument("--models-dir", default=None)
     ap.add_argument("--coarse-th", type=float, default=0.20)
     ap.add_argument("--fine-th", type=float, default=0.15)
+    ap.add_argument("--ncc-th", type=float, default=THR_NCC,
+                    help="NCC threshold of the fine/refine/micro stages "
+                         f"(default {THR_NCC})")
     ap.add_argument("--skip-review", action="store_true",
                     help="also skip 'needs-review' regions from 'kept' "
                          "(default: they stay in 'kept' and are not cut)")

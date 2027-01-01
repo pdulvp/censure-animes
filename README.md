@@ -147,7 +147,8 @@ python3 detect_cuts.py "/mnt/Dragon Ball"
 | `--margin` | `0.5` | seconds of headroom added around each cut |
 | `--out FILE` | `<video>.cuts.json` | JSON output path (single video only) |
 | `--coarse-th` | `0.20` | correlation threshold of the 8 s coarse pass |
-| `--fine-th` | `0.15` | correlation threshold of the 4 s fine scan |
+| `--fine-th` | `0.15` | correlation threshold of the 4 s fine scan (q fallback path) |
+| `--ncc-th` | `0.55` | NCC threshold of the fine/refine/micro stages |
 | `--no-whisper` | off | skip language/speech confirmation (regions come out `unverified`) |
 | `--models-dir DIR` | `./models` | faster-whisper model cache |
 | `--skip-review` | off | also cut `needs_review` regions (default: they stay in `kept`) |
@@ -169,6 +170,15 @@ at each position is the local "same content?" score.
 probe, so for the same content **q scales roughly as √(probe length)**: a
 splice scoring q ≈ 0.20 with an 8 s probe scores only ≈ 0.07–0.10 with a
 1 s probe. Thresholds below are tuned per pass against that scaling.
+
+The fine/refine/micro stages instead use **NCC** (proper normalized cross-
+correlation): each candidate alignment is normalized by the energy of the
+reference segment *at that lag*, not by the whole window, so the score is
+the true correlation coefficient, independent of loudness (~0.9+ for the
+same recording, ≤ ~0.5 for different content). Unlike `q`, NCC does not
+collapse on quiet splice tails next to loud passages, and peak picking
+cannot lock onto a loud but wrong alignment. NCC probes below RMS 0.02 are
+skipped (near-silent noise otherwise scores spuriously high).
 
 ### Pipeline stages
 
@@ -196,26 +206,35 @@ splice scoring q ≈ 0.20 with an 8 s probe scores only ≈ 0.07–0.10 with a
    catch most of the same); the redundancy costs time, not accuracy, and
    each pass still has a niche the others can miss at these thresholds.
 
-4. **Fine scan.** Around each coarse region (±15 s), a 4 s probe at 1 s
-   steps finds the contiguous stretch with q > 0.15. If the 4 s probe
-   never aligns (fragmentary splice), the region is retried with the 1 s
-   probe at q > 0.10. Regions with no fine match are discarded.
+4. **Fine scan (NCC, 1 s probe).** Around each coarse region (±15 s), a
+   1 s probe at 1 s steps is scored with **proper normalized
+   cross-correlation** (NCC, see below) at NCC > 0.55. Hits are chained
+   (gaps ≤ 2 s) and the chains touching the coarse region define the
+   region — chaining keeps a sensitive NCC probe from grabbing a
+   neighbouring region inside the ±15 s margin. Probes below RMS 0.02 are
+   skipped: NCC normalizes away loudness, so near-silent noise would
+   produce spurious scores. If no NCC chain matches (e.g. splice from a
+   different recording), the scan falls back to the q-based path: a 4 s
+   probe at q > 0.15, retried with the 1 s probe at q > 0.10 for
+   fragmentary splices. Regions with no fine match are discarded.
 
 5. **Boundary refinement (0.25 s grid).** Each edge is re-located with a
-   1 s probe stepped at 0.25 s over ±5 s of the edge (threshold scaled by
-   √(1 s / 4 s)). The start edge becomes the first matching probe
-   position, the end edge the last one plus the probe length. This moves
-   each boundary from ~1–3 s off to ~half a second of the true splice.
+   1 s probe stepped at 0.25 s over ±5 s of the edge, scored with NCC >
+   0.55 on the NCC path (threshold scaled by √(1 s / 4 s) on the q fallback
+   path). The start edge becomes the first matching probe position, the
+   end edge the last one plus the probe length. This moves each boundary
+   from ~1–3 s off to ~half a second of the true splice.
 
 6. **Micro refinement (0.10 s grid, ramp extrapolation).** A 1 s probe
    stepped at 0.10 s over ±0.30 s of each refined edge samples the
-   correlation *ramp*. A least-squares line fitted to the ramp is
-   extrapolated to the local noise floor: the floor crossing is the true
-   **content** boundary (start edge = floor crossing + probe length, since
-   the probe just starts to contain matching content there; end edge = the
-   crossing itself). Falls back to linear interpolation of the threshold
-   crossing, then to the stage-5 edge, when the ramp is not sampled well.
-   Net effect: cuts land within ~0.1 s of the splice.
+   correlation *ramp* (NCC on the NCC path, q on the fallback). A
+   least-squares line fitted to the ramp is extrapolated to the local
+   noise floor: the floor crossing is the true **content** boundary
+   (start edge = floor crossing + probe length, since the probe just
+   starts to contain matching content there; end edge = the crossing
+   itself). Falls back to linear interpolation of the threshold crossing,
+   then to the stage-5 edge, when the ramp is not sampled well. Net effect:
+   cuts land within ~0.1 s of the splice.
 
 7. **Whisper confirmation.** At the region midpoint, a 10 s window is
    language-detected: `ja` with probability ≥ 0.5 **and** ≥ 3
@@ -304,10 +323,11 @@ season is a ~40 h unattended run.)
 | coarse 1 | 8 s | 2 s | 0.20 (`--coarse-th`) |
 | coarse 2 | 4 s | 2 s | 0.15 |
 | coarse 3 | 1 s | 2 s | 0.10 |
-| fine scan | 4 s | 1 s | 0.15 (`--fine-th`) |
+| fine scan (NCC) | 1 s | 1 s | 0.55 (`--ncc-th`), chains touching the coarse region; probes with RMS < 0.02 skipped |
+| fine scan (q) | 4 s | 1 s | 0.15 (`--fine-th`), q fallback when NCC finds nothing |
 | fine fallback | 1 s | 1 s | 0.10 |
-| refine | 1 s | 0.25 s | `fine_th × √¼` |
-| micro refine | 1 s | 0.10 s | `fine_th × √¼`, then floor extrapolation |
+| refine (NCC / q) | 1 s | 0.25 s | 0.55 (`--ncc-th`) / `fine_th × √¼` |
+| micro refine (NCC / q) | 1 s | 0.10 s | same threshold, then floor extrapolation |
 
 Alignment search window: ±30 s of the reference around each probe position.
 Region merging: gaps ≤ 6 s, minimum region 3 s.
@@ -333,3 +353,10 @@ Region merging: gaps ≤ 6 s, minimum region 3 s.
    per-video so roles no longer leak between files.
 8. **`needs_review` recording fix** — review regions were only written to
    the JSON with `--skip-review`; now recorded in all modes.
+9. **NCC fine/refine/micro stages** — proper per-lag normalized
+   cross-correlation replaces `q` there: quiet splice tails next to loud
+   passages no longer collapse (a tail scoring NCC 0.93 scored q 0.04),
+   and peak picking can no longer lock onto a loud wrong alignment.
+   Coarse passes and the q path are kept as fallback. Also fixed
+   `merge_regions` not sorting its first element (a region earlier than
+   `regs[0]` could be swallowed with its start lost).
