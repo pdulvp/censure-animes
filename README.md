@@ -1,19 +1,41 @@
 # censure-animes — détection des splices non doublés (censure)
 
 Repère les segments où la piste de doublage français d’un épisode de dessin animé n'a pas été doublé 
-et contient **l’audio japonais original**  et en écrit des listes de lectures (playlist VLC/XSPF) afin 
-de pouvoir lire une version purement française.
+afin d'écrire des listes de lectures (playlist VLC/XSPF) pour pouvoir lire une version purement française.
 
 La détection repose exclusivement sur une **corrélation croisée audio** entre
-les deux pistes audio du fichier. Whisper sert à *confirmer* qu’une
+les deux pistes audio du fichier . Whisper sert ensuite à *confirmer* qu’une
 région candidate correspond bien à de la parole japonaise (et non à de la
 musique commune ou à la piste française).
+
+Les DVD contenant les deux pistes audio, il faut en faire des vidéos avec les deux pistes audio fr et jp.
+
+## Example sur Dragon Ball
+
+Example de détection des zones non traduites en Français. Ces passages seront coupés dans la playlist XPSF de l'épisode via https://github.com/pdulvp/credits-appender.
+
+01x03 - Le nuage supersonique de Tortue Géniale
+
+  ░░░░░▓░░░░░░░░░░░░░░░░░░░░▓▓░░▓▓▓▓░░░░░░  
+
+01x05 - Yamcha l'enfant terrible du désert
+
+  ░░▓░░░░░░░░░░░░░░░░▓▓░░░░░░░░░░░░░░░░░░░  
+
+01x09 - Les carottes sont cuites
+
+  ░░░░▓░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  
+  
+01x17 - Entrainement intensif
+
+  ░░▓▓░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  
+
 
 ## Files
 
 | Path | Purpose |
 |---|---|
-| `detect_cuts.py` | the detection pipeline; writes `<video>.cuts.json` next to the video |
+| `detect_cuts.py` | the detection pipeline; writes JSON files `<video>.cuts.json` next to the video |
 | `pylibs/` | bundled Python deps (numpy, faster-whisper, …) — no pip install needed |
 | `models/` | bundled faster-whisper model (int8), configured in `whisper-model.json` |
 
@@ -93,10 +115,10 @@ record the new model selection.
 cd /mnt/Data/Works/censure-animes
 
 # single video
-python3 detect_cuts.py "/mnt/Animes/Dragon Ball/01x003 - Le nuage supersonique se Tortue Géniale.avi"
+python3 detect_cuts.py "/mnt/Dragon Ball/03 - Le nuage supersonique de Tortue Géniale"
 
 # a whole folder: every video, recursively, in path order
-python3 detect_cuts.py "/mnt/Animes/Dragon Ball"
+python3 detect_cuts.py "/mnt/Dragon Ball"
 #   - videos that already have a <video>.cuts.json beside them are SKIPPED
 #     (resume-friendly: safe to interrupt and re-run)
 #   - --force reprocesses them (use after a pipeline change to refresh JSONs)
@@ -104,10 +126,6 @@ python3 detect_cuts.py "/mnt/Animes/Dragon Ball"
 #     a FAILED list is printed at the end, exit code 1 if anything failed
 #   - whisper is loaded once for the whole folder
 
-# JSON → XSPF cutlist (VLC)
-python3 json2xspf.py "/mnt/Animes/Dragon Ball/01x003 - ....cuts.json"
-#   default output: "<video> (cut).xspf" next to the video
-#   --review also cuts the "needs_review" regions
 ```
 
 ### Options (`detect_cuts.py`)
