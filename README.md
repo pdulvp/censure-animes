@@ -1,7 +1,7 @@
 # censure-animes — détection des splices non doublés (censure)
 
 Repère les segments où la piste de doublage français d’un épisode de dessin animé n'a pas été doublé 
-afin d'écrire des listes de lectures (playlist VLC/XSPF) pour pouvoir lire une version purement française.
+afin de pouvoir lire une version censurée et purement française, via des listes de lectures (playlist VLC/XPSF)
 
 La détection repose exclusivement sur une **corrélation croisée audio** entre
 les deux pistes audio du fichier . Whisper sert ensuite à *confirmer* qu’une
@@ -30,6 +30,15 @@ Example de détection des zones non traduites en Français. Ces passages seront 
 
   ░░▓▓░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  
 
+## Status
+
+Fonctionne au moins sur : 
+
+| | Dessin animé (à partir de DVD `non censuré`)  |
+|---|---|
+| `OK` | Dragon Ball |
+| `OK` | Nicky Larson |
+| `OK` | Ranma 1/2 |
 
 ## Files
 
