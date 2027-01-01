@@ -1,24 +1,23 @@
-# series-censure — undubbed splice (censor) detection
+# series-censure — détection des splices non doublés (censure)
 
-Finds the segments where the French dub track of an anime episode actually
-contains the **original Japanese audio** — undubbed splices, typically
-censored passages the dub left in — and writes cutlists (JSON, XSPF) so the
-censored audio can be skipped at playback.
+Repère les segments où la piste de doublage français d’un épisode de dessin animé n'a pas été doublé 
+et contient **l’audio japonais original**  et en écrit des listes de lectures (playlist VLC/XSPF) afin 
+de pouvoir lire une version purement française.
 
-Detection is pure **audio cross-correlation** between the two audio streams of
-the file. Whisper is only used to *confirm* that a candidate region really is
-Japanese speech (not shared music, not the French track).
+La détection repose exclusivement sur une **corrélation croisée audio** entre
+les deux pistes audio du fichier. Whisper sert à *confirmer* qu’une
+région candidate correspond bien à de la parole japonaise (et non à de la
+musique commune ou à la piste française).
 
 ## Files
 
 | Path | Purpose |
 |---|---|
 | `detect_cuts.py` | the detection pipeline; writes `<video>.cuts.json` next to the video |
-| `json2xspf.py` | turn a `.cuts.json` into a VLC XSPF cutlist |
 | `pylibs/` | bundled Python deps (numpy, faster-whisper, …) — no pip install needed |
 | `models/` | bundled faster-whisper model (int8), configured in `whisper-model.json` |
 
-`credits-edit.sh` (in `../series-generique`) consumes the JSON's `kept` list
+`credits-edit.sh` consumes the JSON's `kept` list
 when generating XSPFs for a series: every kept segment becomes its own movie
 track in the playlist.
 
