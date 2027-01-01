@@ -4,6 +4,7 @@
   "artifacts": ["build/*${version}_*.deb"],
   "commands": [
     { "name": "deb", "launch": "packaging/build-deb.sh ${version}" },
-    { "name": "update-libs", "launch": "packaging/update-libs.sh" }
+    { "name": "update-libs", "launch": "packaging/update-libs.sh" },
+    { "name": "update-model", "launch": "packaging/update-model.py" }
   ]
 }

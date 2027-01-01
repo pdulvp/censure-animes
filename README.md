@@ -16,7 +16,7 @@ Japanese speech (not shared music, not the French track).
 | `detect_cuts.py` | the detection pipeline; writes `<video>.cuts.json` next to the video |
 | `json2xspf.py` | turn a `.cuts.json` into a VLC XSPF cutlist |
 | `pylibs/` | bundled Python deps (numpy, faster-whisper, …) — no pip install needed |
-| `models/` | bundled faster-whisper `base` model (int8) |
+| `models/` | bundled faster-whisper model (int8), configured in `whisper-model.json` |
 
 `credits-edit.sh` (in `../series-generique`) consumes the JSON's `kept` list
 when generating XSPFs for a series: every kept segment becomes its own movie
@@ -27,8 +27,8 @@ track in the playlist.
 - `ffmpeg` + `ffprobe` in `PATH`
 - `python3` (3.13 tested) with `numpy` — both are available via the bundled
   `pylibs/`, which `detect_cuts.py` adds to `sys.path` automatically
-- `faster-whisper` + the `base` model — bundled in `pylibs/` / `models/`,
-  auto-detected. If missing, the script still runs and marks regions
+- `faster-whisper` + the configured Whisper model — bundled in `pylibs/` /
+  `models/`, auto-detected. If missing, the script still runs and marks regions
   `unverified` instead of confirming them
 - videos with **2 audio streams** (French dub + Japanese original, any order)
 
@@ -67,6 +67,26 @@ prel build
 
 The updater uses only prebuilt wheels and installs into a temporary folder
 before replacing `pylibs/`. Additional arguments are appended to `pip install`.
+
+## Updating the Whisper model
+
+`whisper-model.json` records the model repo, requested revision, and resolved
+snapshot used by the script and the deb. Refresh the current model with:
+
+```bash
+prel run update-model
+```
+
+To select another faster-whisper model or revision:
+
+```bash
+prel run update-model --repo Systran/faster-whisper-small --revision main
+prel build
+```
+
+The downloader writes only to `models/` and updates `whisper-model.json` after
+a successful download. Commit the JSON change separately when you want to
+record the new model selection.
 
 ## Usage
 

@@ -344,6 +344,19 @@ def micro_refine(A, B, s, e, fine_th):
 # --------------------------------------------------------------------------
 # whisper confirmation (optional)
 # --------------------------------------------------------------------------
+def whisper_config():
+    config = {"repo": "base", "revision": None}
+    path = os.path.join(_SCRIPT_DIR, "whisper-model.json")
+    try:
+        with open(path, encoding="utf-8") as stream:
+            data = json.load(stream)
+        config["repo"] = data.get("repo", config["repo"])
+        config["revision"] = data.get("resolved_revision") or data.get("revision")
+    except (OSError, ValueError, TypeError):
+        pass
+    return config
+
+
 def get_whisper(models_dir=None):
     try:
         from faster_whisper import WhisperModel
@@ -353,9 +366,11 @@ def get_whisper(models_dir=None):
     if models_dir is None:
         local = os.path.join(_SCRIPT_DIR, "models")
         models_dir = local if os.path.isdir(local) else None
+    config = whisper_config()
     try:
-        return WhisperModel("base", device="cpu", compute_type="int8",
-                            download_root=models_dir)
+        return WhisperModel(config["repo"], device="cpu", compute_type="int8",
+                            download_root=models_dir,
+                            revision=config["revision"])
     except Exception as e:
         print(f"  (whisper unavailable: {e})", flush=True)
         return None
