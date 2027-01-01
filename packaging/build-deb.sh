@@ -10,9 +10,9 @@ if [ "$(uname -m)" != "x86_64" ]; then
 fi
 
 ARCH=amd64
-STAGE="$ROOT/build/deb/series-censure_${VERSION}_${ARCH}"
-OUTPUT="$ROOT/build/series-censure_${VERSION}_${ARCH}.deb"
-INSTALL_DIR="$STAGE/opt/series-censure"
+STAGE="$ROOT/build/deb/censure-animes_${VERSION}_${ARCH}"
+OUTPUT="$ROOT/build/censure-animes_${VERSION}_${ARCH}.deb"
+INSTALL_DIR="$STAGE/opt/censure-animes"
 
 rm -rf "$STAGE"
 mkdir -p "$STAGE/DEBIAN" "$INSTALL_DIR"
@@ -30,7 +30,7 @@ chmod 755 "$INSTALL_DIR/detect_cuts.py"
 
 INSTALLED_SIZE=$(du -sk "$INSTALL_DIR" | awk '{print $1}')
 cat > "$STAGE/DEBIAN/control" <<EOF
-Package: series-censure
+Package: censure-animes
 Version: $VERSION
 Section: video
 Priority: optional
@@ -41,7 +41,7 @@ Installed-Size: $INSTALLED_SIZE
 Description: undubbed splice (censor) detection for anime videos
  Finds segments where the French dub contains the original Japanese audio
  and writes JSON/XSPF cutlists. Python libraries and the faster-whisper
- model are bundled under /opt/series-censure; no pip installation is needed.
+ model are bundled under /opt/censure-animes; no pip installation is needed.
 EOF
 
 dpkg-deb -Z gzip -z 1 --build --root-owner-group "$STAGE" "$OUTPUT"

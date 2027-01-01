@@ -1,4 +1,4 @@
-# series-censure — détection des splices non doublés (censure)
+# censure-animes — détection des splices non doublés (censure)
 
 Repère les segments où la piste de doublage français d’un épisode de dessin animé n'a pas été doublé 
 et contient **l’audio japonais original**  et en écrit des listes de lectures (playlist VLC/XSPF) afin 
@@ -41,13 +41,13 @@ prel build
 # release build: prel build --release
 ```
 
-This creates `build/series-censure_<version>_amd64.deb`. The package installs
-everything under `/opt/series-censure/`; it does not install Python libraries
+This creates `build/censure-animes_<version>_amd64.deb`. The package installs
+everything under `/opt/censure-animes/`; it does not install Python libraries
 or model files elsewhere on the system.
 
 ```bash
-sudo apt install ./build/series-censure_0.7.0_amd64.deb
-/opt/series-censure/detect_cuts.py "/path/to/video.mkv"
+sudo apt install ./build/censure-animes_0.7.0_amd64.deb
+/opt/censure-animes/detect_cuts.py "/path/to/video.mkv"
 ```
 
 Python 3.13 and `ffmpeg`/`ffprobe` remain system requirements because the
@@ -90,7 +90,7 @@ record the new model selection.
 ## Usage
 
 ```bash
-cd /mnt/Data/Works/series-censure
+cd /mnt/Data/Works/censure-animes
 
 # single video
 python3 detect_cuts.py "/mnt/Animes/Dragon Ball/01x003 - Le nuage supersonique se Tortue Géniale.avi"
