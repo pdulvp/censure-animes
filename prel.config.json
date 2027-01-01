@@ -3,6 +3,7 @@
   "releaseBuildCommand": "packaging/build-deb.sh ${version}",
   "artifacts": ["build/*${version}_*.deb"],
   "commands": [
-    { "name": "deb", "launch": "packaging/build-deb.sh ${version}" }
+    { "name": "deb", "launch": "packaging/build-deb.sh ${version}" },
+    { "name": "update-libs", "launch": "packaging/update-libs.sh" }
   ]
 }

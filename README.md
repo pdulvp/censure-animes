@@ -54,6 +54,20 @@ sudo apt install ./build/series-censure_0.7.0_amd64.deb
 Python 3.13 and `ffmpeg`/`ffprobe` remain system requirements because the
 bundled native Python modules target CPython 3.13 on x86-64 Linux.
 
+## Updating bundled Python libraries
+
+`requirements.txt` is the dependency manifest, like npm's `package.json`.
+Edit its version ranges, then rebuild `pylibs/` without touching the system
+Python installation:
+
+```bash
+prel run update-libs
+prel build
+```
+
+The updater uses only prebuilt wheels and installs into a temporary folder
+before replacing `pylibs/`. Additional arguments are appended to `pip install`.
+
 ## Usage
 
 ```bash
